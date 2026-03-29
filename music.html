@@ -1,0 +1,1163 @@
+<script src="https://d3js.org/d3.v5.js"></script>
+
+<div class="controls">
+    <label>Key
+        <select id="keySelect">
+            <optgroup label="Major">
+                <option selected>C major</option>
+                <option>D major</option>
+                <option>E major</option>
+                <option>F major</option>
+                <option>G major</option>
+                <option>A major</option>
+                <option>B major</option>
+            </optgroup>
+            <optgroup label="Minor">
+                <option>A minor</option>
+                <option>B minor</option>
+                <option>C minor</option>
+                <option>D minor</option>
+                <option>E minor</option>
+                <option>F minor</option>
+                <option>G minor</option>
+            </optgroup>
+        </select>
+    </label>
+    <label>Time
+        <select id="timeSig">
+            <option>4/4</option>
+        </select>
+    </label>
+    <span class="divider"></span>
+    <label>Note
+        <select id="noteLenSelect">
+            <option value="1/1">Whole</option>
+            <option value="1/2">Half</option>
+            <option value="1/4" selected>Quarter</option>
+            <option value="1/8">Eighth</option>
+        </select>
+    </label>
+    <button id="restBtn" title="Add rest">Rest</button>
+    <button id="undoBtn" title="Undo last note">Undo</button>
+    <span id="infoLabel"></span>
+</div>
+
+<svg id="svg1" style="margin: 0 auto; display: block;"></svg>
+
+<style>
+body {
+    background: #f0ece4;
+    font-family: 'Georgia', serif;
+    color: #333;
+    margin: 0;
+    padding: 30px 20px;
+}
+.controls {
+    max-width: 1200px;
+    margin: 0 auto 16px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 12px 20px;
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.08);
+}
+.controls label {
+    font-size: 14px;
+    font-weight: 600;
+    color: #555;
+}
+.controls select {
+    padding: 4px 8px;
+    font-size: 14px;
+    font-family: inherit;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #faf9f6;
+    cursor: pointer;
+    margin-left: 6px;
+}
+.controls select:hover { border-color: #999; }
+.controls button {
+    padding: 5px 14px;
+    font-size: 13px;
+    font-family: inherit;
+    font-weight: 600;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #faf9f6;
+    color: #555;
+    cursor: pointer;
+}
+.controls button:hover {
+    border-color: #999;
+    background: #f0ece4;
+}
+.controls .divider {
+    width: 1px;
+    height: 24px;
+    background: #ddd;
+}
+#infoLabel {
+    margin-left: auto;
+    color: #999;
+    font-size: 13px;
+    font-style: italic;
+}
+#svg1 * { pointer-events: none; }
+</style>
+
+<script>
+// -- Config --
+var svgWidth = 1200;
+var noteColor = '#222';
+var staffColor = '#555';
+
+let svg = d3.select('#svg1')
+    .attr('width', svgWidth)
+    .attr('height', 420)
+    .style('background-color', '#fffef5')
+    .style('border-radius', '8px')
+    .style('box-shadow', '0 2px 12px rgba(0,0,0,0.06)')
+    .style('overflow', 'hidden');
+
+function setInfo(s) {
+    document.getElementById("infoLabel").innerHTML = s;
+}
+
+// -- Staff drawing helpers --
+
+function drawSingleStaffLine(y) {
+    svg.append('line')
+        .style("stroke", staffColor)
+        .style("stroke-width", 1)
+        .attr("x1", 20).attr("y1", y)
+        .attr("x2", svgWidth - 20).attr("y2", y);
+}
+
+function drawSpaceRect(y, noteLabel, hand, systemIndex) {
+    var lineBuffer = (kLineHeight - 1) / 2;
+    whiteRect(20, y + lineBuffer, svgWidth - 40, kSpaceHeight - (2 * lineBuffer), noteLabel, hand, systemIndex);
+}
+
+function drawLineRect(y, noteLabel, hand, systemIndex) {
+    var lineBuffer = (kLineHeight - 1) / 2;
+    whiteRect(20, y - lineBuffer, svgWidth - 40, kLineHeight, noteLabel, hand, systemIndex);
+}
+
+// -- Note length constants --
+
+var QUARTER = "1/4";
+var EIGHTH = "1/8";
+var WHOLE = "1/1";
+var HALF = "1/2";
+
+function noteLenStrToBeats(s, dotted) {
+    if (s == WHOLE) return 4;
+    if (s == HALF) return 2 + (dotted ? 1 : 0);
+    if (s == QUARTER) return 1 + (dotted ? 0.5 : 0);
+    if (s == EIGHTH) return 0.5 + (dotted ? 0.25 : 0);
+    return 0;
+}
+
+// -- Song data --
+
+var alouetteSongRightHand = [
+    { "note": "C4", "len": QUARTER, "dotted": true },
+    { "note": "D4", "len": EIGHTH },
+    { "note": "E4", "len": QUARTER },
+    { "note": "E4", "len": QUARTER },
+
+    { "note": "D4", "len": EIGHTH },
+    { "note": "C4", "len": EIGHTH },
+    { "note": "D4", "len": EIGHTH },
+    { "note": "E4", "len": EIGHTH },
+    { "note": "C4", "len": QUARTER },
+    { "rest": QUARTER },
+
+    { "note": "C4", "len": QUARTER, "dotted": true },
+    { "note": "D4", "len": EIGHTH },
+    { "note": "E4", "len": QUARTER },
+    { "note": "E4", "len": QUARTER },
+];
+
+var alouetteSongLeftHand = [
+    { "note": [ "G3", "E3", "C3" ], "len": WHOLE },
+
+    { "note": [ "G3", "F3", "B2" ], "len": HALF },
+    { "note": [ "G3", "E3", "C3" ], "len": QUARTER },
+    { "note": "G3"                , "len": QUARTER },
+
+    { "note": [ "G3", "E3", "C3" ], "len": WHOLE }
+];
+
+// Store originals for transposition
+var originalRightHand = JSON.parse(JSON.stringify(alouetteSongRightHand));
+var originalLeftHand = JSON.parse(JSON.stringify(alouetteSongLeftHand));
+
+var song = {
+    "beats_per_measure": 4,
+    "beat_length": 4,
+    "right_hand": alouetteSongRightHand,
+    "left_hand": alouetteSongLeftHand,
+};
+
+// -- Key data --
+
+var keyData = {
+    "C major":  { interval: 0, accidentals: 0 },
+    "G major":  { interval: 4, accidentals: 1 },
+    "D major":  { interval: 1, accidentals: 2 },
+    "A major":  { interval: 5, accidentals: 3 },
+    "E major":  { interval: 2, accidentals: 4 },
+    "B major":  { interval: 6, accidentals: 5 },
+    "F major":  { interval: 3, accidentals: -1 },
+    "A minor":  { interval: 5, accidentals: 0 },
+    "E minor":  { interval: 2, accidentals: 1 },
+    "B minor":  { interval: 6, accidentals: 2 },
+    "D minor":  { interval: 1, accidentals: -1 },
+    "G minor":  { interval: 4, accidentals: -2 },
+    "C minor":  { interval: 0, accidentals: -3 },
+    "F minor":  { interval: 3, accidentals: -4 },
+};
+
+// Key signature positions (standard order of sharps and flats on each staff)
+var trebleSharpPositions = ["F5", "C5", "G5", "D5", "A4", "E5", "B4"];
+var bassSharpPositions   = ["F3", "C3", "G3", "D3", "A2", "E3", "B2"];
+var trebleFlatPositions  = ["B4", "E5", "A4", "D5", "G4", "C5", "F4"];
+var bassFlatPositions    = ["B2", "E3", "A2", "D3", "G2", "C3", "F2"];
+
+// -- Note names and transposition --
+
+var kNotes = [ "C", "D", "E", "F", "G", "A", "B" ];
+
+function noteToIndex(c) {
+    if (!kNotes.includes(c)) {
+        console.error("illegal note name: " + c);
+        return -1;
+    }
+    return kNotes.indexOf(c);
+}
+
+function transposeNote(noteStr, interval) {
+    var noteLetter = noteStr.slice(0, -1);
+    var octave = parseInt(noteStr.slice(-1));
+    var idx = noteToIndex(noteLetter);
+    var newIdx = idx + interval;
+    var octaveShift = Math.floor(newIdx / 7);
+    newIdx = ((newIdx % 7) + 7) % 7;
+    return kNotes[newIdx] + (octave + octaveShift);
+}
+
+function transposeHand(hand, interval) {
+    return hand.map(function(entry) {
+        var newEntry = Object.assign({}, entry);
+        if (entry.note !== undefined) {
+            if (Array.isArray(entry.note)) {
+                newEntry.note = entry.note.map(function(n) { return transposeNote(n, interval); });
+            } else {
+                newEntry.note = transposeNote(entry.note, interval);
+            }
+        }
+        return newEntry;
+    });
+}
+
+// -- NoteName class --
+
+class NoteName {
+    constructor(note, octave) {
+        this.note = note;
+        this.octave = octave;
+        this.label = note + octave;
+    }
+    isAboveRange() { return this.octave >= 7; }
+    isBelowRange() { return this.octave < 1; }
+    increment() {
+        var idx = noteToIndex(this.note);
+        var newOctave = this.octave;
+        var newIdx = idx + 1;
+        if (newIdx >= kNotes.length) { newIdx = 0; newOctave++; }
+        return new NoteName(kNotes[newIdx], newOctave);
+    }
+    decrement() {
+        var idx = noteToIndex(this.note);
+        var newOctave = this.octave;
+        var newIdx = idx - 1;
+        if (newIdx < 0) { newIdx = kNotes.length - 1; newOctave--; }
+        return new NoteName(kNotes[newIdx], newOctave);
+    }
+    isMiddleC() { return this.note == 'C' && this.octave == 4; }
+}
+
+// -- Layout constants --
+
+const kSpaceHeight = 16;
+const kLineHeight = 7;
+const kOctaveHeight = kSpaceHeight * 4.5;
+
+var pixelsPerBeat = 60;
+var measureGap = 30;
+var measuresPerLine = 4;
+var systemGap = 80;
+var systemContentHeight = 160;
+var systemSpacing = systemContentHeight + systemGap;
+var firstSystemBaseY = kSpaceHeight * 7;
+
+// -- Note offset tracking --
+
+var gNoteOffsets = {};
+var gNotesOnLines = [];
+
+function isLinedNote(noteLabel) {
+    return gNotesOnLines.indexOf(noteLabel) >= 0;
+}
+
+function calcNoteOffsets() {
+    gNoteOffsets = {};
+    gNotesOnLines = [];
+    var c4_offset = 0;
+    var currentNote = new NoteName("C", 1);
+    var yp = 0;
+    var isOnLine = true;
+    while (true) {
+        if (currentNote.isMiddleC()) c4_offset = yp;
+        yp += kSpaceHeight / 2;
+        var newNote = currentNote.increment();
+        if (newNote.isAboveRange()) break;
+        gNoteOffsets[newNote.label] = yp;
+        currentNote = newNote;
+        if (isOnLine) gNotesOnLines.push(newNote.label);
+        isOnLine = !isOnLine;
+    }
+    var ks = Object.keys(gNoteOffsets);
+    for (var i = 0; i < ks.length; i++) {
+        gNoteOffsets[ks[i]] -= c4_offset;
+    }
+}
+
+// -- Staff position globals (updated per system) --
+
+var middleC_pixelOffset = 0;
+var gTrebleTopY = 0;
+var gTrebleBottomY = 0;
+var gBassTopY = 0;
+var gBassBottomY = 0;
+var gG4LineY = 0;
+var gF3LineY = 0;
+var gStartX = 100;
+var gNumMeasures = 1;
+
+// -- Selection state --
+
+var selectedNote = null;
+var gRenderedNotes = [];
+
+// -- Drawing primitives --
+
+function drawNoteHead(x, y, filled) {
+    const h2 = kSpaceHeight / 2;
+    svg.append('ellipse')
+        .style("stroke", noteColor)
+        .style("stroke-width", 1.5)
+        .attr("cx", x)
+        .attr("cy", y)
+        .attr("ry", h2 - 1)
+        .attr("rx", h2 + 2)
+        .attr("fill", filled ? noteColor : "none")
+        .attr("transform", "rotate(-20," + x + "," + y + ")");
+}
+
+function drawStem(x, yStart, yEnd) {
+    svg.append('line')
+        .style("stroke", noteColor)
+        .style("stroke-width", 2.5)
+        .attr("x1", x).attr("y1", yStart)
+        .attr("x2", x).attr("y2", yEnd);
+}
+
+function wholeNote(x, y) {
+    const h2 = kSpaceHeight / 2;
+    svg.append('ellipse')
+        .style("stroke", noteColor)
+        .style("stroke-width", 2)
+        .attr("cx", x)
+        .attr("cy", y)
+        .attr("ry", h2 - 1)
+        .attr("rx", h2 + 4)
+        .attr("fill", "none")
+        .attr("transform", "rotate(-20," + x + "," + y + ")");
+}
+
+function dottedNote(x, y, isLined) {
+    const h2 = kSpaceHeight / 2;
+    svg.append('circle')
+        .style("fill", noteColor)
+        .attr("cx", x + h2 + 12)
+        .attr("cy", y - (isLined ? 8 : 0))
+        .attr("r", 2.5);
+}
+
+function halfNote(x, y, stemUp) {
+    const h2 = kSpaceHeight / 2;
+    drawNoteHead(x, y, false);
+    var stemX = stemUp ? x + h2 + 2 : x - h2 - 2;
+    var stemEndY = stemUp ? y - kOctaveHeight : y + kOctaveHeight;
+    drawStem(stemX, y, stemEndY);
+    return { x: stemX, y: stemEndY, noteY: y };
+}
+
+function drawFlag(stemX, stemEndY, stemUp) {
+    if (stemUp) {
+        svg.append('path')
+            .attr('d', 'M ' + stemX + ' ' + stemEndY +
+                       ' Q ' + (stemX + 14) + ' ' + (stemEndY + 18) +
+                       ', ' + (stemX + 5) + ' ' + (stemEndY + 36))
+            .style('stroke', noteColor)
+            .style('stroke-width', 2.5)
+            .style('fill', 'none')
+            .style('stroke-linecap', 'round');
+    } else {
+        svg.append('path')
+            .attr('d', 'M ' + stemX + ' ' + stemEndY +
+                       ' Q ' + (stemX + 14) + ' ' + (stemEndY - 18) +
+                       ', ' + (stemX + 5) + ' ' + (stemEndY - 36))
+            .style('stroke', noteColor)
+            .style('stroke-width', 2.5)
+            .style('fill', 'none')
+            .style('stroke-linecap', 'round');
+    }
+}
+
+function quarterRest(x, y) {
+    y = middleC_pixelOffset - y;
+    var transform = 'translate(' + x + ' ' + y + ') scale(0.09 0.09)';
+    svg.append('g')
+        .attr('transform', transform)
+        .append('path')
+        .style('fill', noteColor)
+        .attr('d', "M349.091,371.859c-14.588-11.448-44.397-43.31-65.554-102.28c-20.802-57.964,25.648-94.268,50.571-113.841c6.486-5.102,7.92-11.556-0.692-20.531C324.82,126.241,219.343,9.028,219.343,9.028c-13.03-17.143-30.816-7.13-20.604,7.302c120.65,170.544-35.068,196.638-35.068,196.638s16.854,43.837,97.392,115.062c-84.28-21.915-138.6,40.178-97.392,104.108c41.2,63.923,120.798,77.62,127.358,79.45c7.261,2.02,17.794-3.659,6.561-10.953c-25.566-16.623-78.667-60.732-53.381-92.24c33.716-42.008,83.348-23.744,96.452-17.358C363.44,402.147,371.574,389.52,349.091,371.859z");
+}
+
+function quarterNote(x, y, stemUp) {
+    const h2 = kSpaceHeight / 2;
+    drawNoteHead(x, y, true);
+    var stemX = stemUp ? x + h2 + 2 : x - h2 - 2;
+    var stemEndY = stemUp ? y - kOctaveHeight : y + kOctaveHeight;
+    drawStem(stemX, y, stemEndY);
+    return { x: stemX, y: stemEndY, noteY: y };
+}
+
+function eighthNote(x, y, stemUp, beamed) {
+    const h2 = kSpaceHeight / 2;
+    drawNoteHead(x, y, true);
+
+    if (beamed) {
+        var stemX = stemUp ? x + h2 + 2 : x - h2 - 2;
+        return { x: stemX, noteY: y };
+    }
+
+    var stemX = stemUp ? x + h2 + 2 : x - h2 - 2;
+    var stemEndY = stemUp ? y - kOctaveHeight : y + kOctaveHeight;
+    drawStem(stemX, y, stemEndY);
+    drawFlag(stemX, stemEndY, stemUp);
+    return { x: stemX, y: stemEndY, noteY: y };
+}
+
+// -- Ledger and measure lines --
+
+function drawLedgerLine(x, y) {
+    y = middleC_pixelOffset - y;
+    svg.append('line')
+        .style("stroke", staffColor)
+        .style("stroke-width", 1.2)
+        .attr("x1", x - 18).attr("y1", y)
+        .attr("x2", x + 18).attr("y2", y);
+}
+
+function drawMeasureLine(x) {
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 1.5)
+        .attr("x1", x).attr("y1", gTrebleTopY)
+        .attr("x2", x).attr("y2", gTrebleBottomY);
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 1.5)
+        .attr("x1", x).attr("y1", gBassTopY)
+        .attr("x2", x).attr("y2", gBassBottomY);
+}
+
+// -- Key signature drawing --
+
+function drawKeySignature(accidentals, keySigStartX) {
+    if (accidentals === 0) return;
+
+    var isSharps = accidentals > 0;
+    var count = Math.abs(accidentals);
+    var symbol = isSharps ? "\u266F" : "\u266D";
+    var treblePos = isSharps ? trebleSharpPositions : trebleFlatPositions;
+    var bassPos = isSharps ? bassSharpPositions : bassFlatPositions;
+    var fontSize = isSharps ? '18px' : '22px';
+    var yAdjust = isSharps ? 6 : 8;
+
+    for (var i = 0; i < count; i++) {
+        var x = keySigStartX + i * 12;
+
+        // Treble staff
+        var tY = middleC_pixelOffset - gNoteOffsets[treblePos[i]];
+        svg.append('text')
+            .attr('x', x).attr('y', tY + yAdjust)
+            .style('font-size', fontSize)
+            .style('fill', noteColor)
+            .text(symbol);
+
+        // Bass staff
+        var bY = middleC_pixelOffset - gNoteOffsets[bassPos[i]];
+        svg.append('text')
+            .attr('x', x).attr('y', bY + yAdjust)
+            .style('font-size', fontSize)
+            .style('fill', noteColor)
+            .text(symbol);
+    }
+}
+
+// -- Interactive regions --
+
+var currentNoteHover = null;
+
+function whiteRect(x, y, w, h, noteLabel, hand, systemIndex) {
+    var svgObject = svg.append('rect')
+        .style("fill", "transparent")
+        .attr("x", x).attr("y", y)
+        .attr("width", w).attr("height", h)
+        .style("pointer-events", "all")
+        .style("cursor", "crosshair");
+    svgObject.on("mouseenter", function() {
+        currentNoteHover = noteLabel;
+        setInfo(noteLabel + " \u2014 click to place");
+    });
+    svgObject.on("mouseleave", function() {
+        if (currentNoteHover == noteLabel) currentNoteHover = null;
+        setInfo("");
+    });
+    svgObject.on("click", function() {
+        var coords = d3.mouse(svg.node());
+        var existing = findNoteAtX(coords[0], hand);
+        if (existing) {
+            selectNote(existing.hand, existing.index);
+        } else {
+            selectedNote = null;
+            addNote(noteLabel, hand, coords[0], systemIndex);
+        }
+    });
+}
+
+// -- Click-to-insert helpers --
+
+function xToBeat(clickX, systemIndex) {
+    var bpm = song.beats_per_measure;
+    var measureWidth = bpm * pixelsPerBeat;
+    var xOffset = clickX - gStartX;
+    var localMeasure = Math.floor(xOffset / (measureWidth + measureGap));
+    localMeasure = Math.max(0, Math.min(measuresPerLine - 1, localMeasure));
+    var xInMeasure = xOffset - localMeasure * (measureWidth + measureGap);
+    var beatInMeasure = (xInMeasure - pixelsPerBeat / 2) / pixelsPerBeat;
+    beatInMeasure = Math.max(0, Math.min(bpm - 0.01, beatInMeasure));
+    var globalMeasure = systemIndex * measuresPerLine + localMeasure;
+    return globalMeasure * bpm + beatInMeasure;
+}
+
+function beatToIndex(hand, targetBeat) {
+    var currentBeat = 0;
+    for (var i = 0; i < hand.length; i++) {
+        // Insert before the first note whose start position is past the click
+        if (targetBeat < currentBeat) {
+            return i;
+        }
+        var len = hand[i].rest || hand[i].len;
+        var beats = noteLenStrToBeats(len, hand[i].dotted || false);
+        currentBeat += beats;
+    }
+    return hand.length;
+}
+
+function findNoteAtX(clickX, hand) {
+    var threshold = 20;
+    var closest = null;
+    var closestDist = threshold;
+    for (var i = 0; i < gRenderedNotes.length; i++) {
+        var rn = gRenderedNotes[i];
+        if (rn.hand !== hand) continue;
+        var dist = Math.abs(rn.x - clickX);
+        if (dist < closestDist) {
+            closestDist = dist;
+            closest = rn;
+        }
+    }
+    return closest;
+}
+
+// -- Note selection --
+
+function selectNote(hand, index) {
+    selectedNote = { hand: hand, index: index };
+    redraw();
+    var targetArray = (hand === 'left') ? originalLeftHand : originalRightHand;
+    var note = targetArray[index];
+    if (!note) { selectedNote = null; return; }
+    if (note.rest) {
+        setInfo("Selected rest (" + note.rest + ") \u2014 1-4 to resize, Esc to deselect");
+    } else {
+        var label = Array.isArray(note.note) ? note.note.join(', ') : note.note;
+        setInfo("Selected " + label + " (" + note.len + (note.dotted ? " dotted" : "") + ") \u2014 1-4 to resize, . for dot, Esc to deselect");
+    }
+}
+
+document.addEventListener('keydown', function(e) {
+    if (!selectedNote) return;
+    // Don't intercept if user is typing in a select/input
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+
+    var targetArray = (selectedNote.hand === 'left') ? originalLeftHand : originalRightHand;
+    var note = targetArray[selectedNote.index];
+    if (!note) return;
+
+    var changed = false;
+    if (e.key === '1') {
+        if (note.rest) note.rest = WHOLE; else note.len = WHOLE;
+        changed = true;
+    } else if (e.key === '2') {
+        if (note.rest) note.rest = HALF; else note.len = HALF;
+        changed = true;
+    } else if (e.key === '3') {
+        if (note.rest) note.rest = QUARTER; else note.len = QUARTER;
+        changed = true;
+    } else if (e.key === '4') {
+        if (note.rest) note.rest = EIGHTH; else note.len = EIGHTH;
+        changed = true;
+    } else if (e.key === '.') {
+        if (!note.rest) {
+            note.dotted = !note.dotted;
+            changed = true;
+        }
+    } else if (e.key === 'Escape') {
+        selectedNote = null;
+        setInfo("");
+        redraw();
+        return;
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        var hand = selectedNote.hand;
+        var idx = selectedNote.index;
+        targetArray.splice(idx, 1);
+        selectedNote = null;
+        setInfo("Deleted");
+        redraw();
+        return;
+    }
+
+    if (changed) {
+        var savedSel = { hand: selectedNote.hand, index: selectedNote.index };
+        redraw();
+        selectedNote = savedSel;
+        selectNote(savedSel.hand, savedSel.index);
+    }
+});
+
+// -- Note addition and undo --
+
+var undoStack = [];
+
+function addNote(noteLabel, hand, clickX, systemIndex) {
+    var key = document.getElementById('keySelect').value;
+    var data = keyData[key] || { interval: 0, accidentals: 0 };
+    var interval = data.interval;
+
+    // Inverse transpose to store in original key
+    var originalNote = transposeNote(noteLabel, -interval);
+
+    var noteLen = document.getElementById('noteLenSelect').value;
+    var entry = { "note": originalNote, "len": noteLen };
+
+    var targetArray = (hand === 'left') ? originalLeftHand : originalRightHand;
+
+    var beat = xToBeat(clickX, systemIndex);
+    var index = beatToIndex(targetArray, beat);
+    targetArray.splice(index, 0, entry);
+
+    undoStack.push({ hand: hand, index: index });
+    redraw();
+    setInfo("Inserted " + noteLabel + " (" + noteLen + ")");
+}
+
+function addRest() {
+    var noteLen = document.getElementById('noteLenSelect').value;
+    var index = originalRightHand.length;
+    originalRightHand.push({ "rest": noteLen });
+    undoStack.push({ hand: 'right', index: index });
+    redraw();
+    setInfo("Added rest (" + noteLen + ")");
+}
+
+function undoLast() {
+    if (undoStack.length === 0) return;
+    var last = undoStack.pop();
+    var targetArray = (last.hand === 'left') ? originalLeftHand : originalRightHand;
+    if (targetArray.length > 0 && last.index < targetArray.length) {
+        targetArray.splice(last.index, 1);
+    }
+    selectedNote = null;
+    redraw();
+    setInfo("Undone");
+}
+
+// -- Staff drawing (per system) --
+
+function drawStaffLines(baseY, systemIndex) {
+    const trebleClef = [ "F5", "E5", "D5", "C5", "B4", "A4", "G4", "F4", "E4" ];
+    const bassClef   = [ "A3", "G3", "F3", "E3", "D3", "C3", "B2", "A2", "G2" ];
+
+    var py = baseY;
+    var lineIndex = 0;
+
+    // Treble clef: 5 lines, 4 spaces
+    var isLine = true;
+    lineIndex = 0;
+    for (var i = 0; i < trebleClef.length; i++) {
+        var noteLabel = trebleClef[i];
+        if (isLine) {
+            if (lineIndex == 0) gTrebleTopY = py;
+            if (lineIndex == 4) gTrebleBottomY = py;
+            if (noteLabel == "G4") gG4LineY = py;
+            drawLineRect(py, noteLabel, 'right', systemIndex);
+            drawSingleStaffLine(py);
+            lineIndex++;
+        } else {
+            drawSpaceRect(py, noteLabel, 'right', systemIndex);
+            py += kSpaceHeight;
+        }
+        isLine = !isLine;
+    }
+
+    py += kSpaceHeight;     // D4
+    middleC_pixelOffset = py; // C4
+    py += kSpaceHeight;     // B3
+
+    // Bass clef: 5 lines, 4 spaces
+    isLine = true;
+    lineIndex = 0;
+    for (var i = 0; i < bassClef.length; i++) {
+        var noteLabel = bassClef[i];
+        if (isLine) {
+            if (lineIndex == 0) gBassTopY = py;
+            if (lineIndex == 4) gBassBottomY = py;
+            if (noteLabel == "F3") gF3LineY = py;
+            drawLineRect(py, noteLabel, 'left', systemIndex);
+            drawSingleStaffLine(py);
+            lineIndex++;
+        } else {
+            drawSpaceRect(py, noteLabel, 'left', systemIndex);
+            py += kSpaceHeight;
+        }
+        isLine = !isLine;
+    }
+
+    // Grand staff bracket
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 5)
+        .attr("x1", 17).attr("y1", gTrebleTopY - 2)
+        .attr("x2", 17).attr("y2", gBassBottomY + 2);
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 2)
+        .attr("x1", 17).attr("y1", gTrebleTopY - 2)
+        .attr("x2", 26).attr("y2", gTrebleTopY - 2);
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 2)
+        .attr("x1", 17).attr("y1", gBassBottomY + 2)
+        .attr("x2", 26).attr("y2", gBassBottomY + 2);
+
+    // Opening barlines
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 1.5)
+        .attr("x1", 20).attr("y1", gTrebleTopY)
+        .attr("x2", 20).attr("y2", gTrebleBottomY);
+    svg.append('line')
+        .style("stroke", noteColor).style("stroke-width", 1.5)
+        .attr("x1", 20).attr("y1", gBassTopY)
+        .attr("x2", 20).attr("y2", gBassBottomY);
+
+    // Treble clef symbol (larger, centered on staff)
+    var trebleMidY = (gTrebleTopY + gTrebleBottomY) / 2;
+    svg.append('text')
+        .attr('x', 30)
+        .attr('y', trebleMidY + 40)
+        .style('font-size', '86px')
+        .style('fill', noteColor)
+        .text(String.fromCodePoint(0x1D11E));
+
+    // Bass clef symbol (larger, centered on staff)
+    svg.append('text')
+        .attr('x', 30)
+        .attr('y', gF3LineY + 12)
+        .style('font-size', '42px')
+        .style('fill', noteColor)
+        .text(String.fromCodePoint(0x1D122));
+
+    // Key signature
+    var key = document.getElementById('keySelect').value;
+    var data = keyData[key] || { interval: 0, accidentals: 0 };
+    var accidentals = data.accidentals;
+    var keySigStartX = 80;
+    var keySigWidth = Math.abs(accidentals) * 12;
+
+    drawKeySignature(accidentals, keySigStartX);
+
+    // Time signature (shifts right to accommodate key sig)
+    var timeSigX = keySigStartX + keySigWidth + (keySigWidth > 0 ? 8 : 0) + 14;
+    drawTimeSignature(timeSigX);
+
+    // Set note start position
+    gStartX = timeSigX + 20;
+
+    // Dynamically compute pixelsPerBeat to fit measuresPerLine measures
+    var bpm = song.beats_per_measure;
+    var availableWidth = svgWidth - 30 - gStartX;
+    var totalGaps = (measuresPerLine - 1) * measureGap;
+    pixelsPerBeat = Math.min(65, (availableWidth - totalGaps) / (measuresPerLine * bpm));
+}
+
+function drawTimeSignature(x) {
+    var beats = song.beats_per_measure;
+    var beatLen = song.beat_length;
+
+    // Treble staff
+    var tMid = (gTrebleTopY + gTrebleBottomY) / 2;
+    svg.append('text')
+        .attr('x', x).attr('y', tMid - 1)
+        .style('font-size', '26px').style('font-weight', 'bold')
+        .style('font-family', 'serif').style('fill', noteColor)
+        .attr('text-anchor', 'middle')
+        .text(beats);
+    svg.append('text')
+        .attr('x', x).attr('y', tMid + 25)
+        .style('font-size', '26px').style('font-weight', 'bold')
+        .style('font-family', 'serif').style('fill', noteColor)
+        .attr('text-anchor', 'middle')
+        .text(beatLen);
+
+    // Bass staff
+    var bMid = (gBassTopY + gBassBottomY) / 2;
+    svg.append('text')
+        .attr('x', x).attr('y', bMid - 1)
+        .style('font-size', '26px').style('font-weight', 'bold')
+        .style('font-family', 'serif').style('fill', noteColor)
+        .attr('text-anchor', 'middle')
+        .text(beats);
+    svg.append('text')
+        .attr('x', x).attr('y', bMid + 25)
+        .style('font-size', '26px').style('font-weight', 'bold')
+        .style('font-family', 'serif').style('fill', noteColor)
+        .attr('text-anchor', 'middle')
+        .text(beatLen);
+}
+
+// -- Note and chord drawing --
+
+function drawSingleNote(label, xp, noteLen, dotted, stemUp, beamed) {
+    if (gNoteOffsets[label] === undefined) {
+        console.log("error! unknown note: " + label);
+        return null;
+    }
+
+    var yp = middleC_pixelOffset - gNoteOffsets[label];
+
+    if (label == "C4") drawLedgerLine(xp, 0);
+
+    var stemInfo = null;
+    if (noteLen == WHOLE) {
+        wholeNote(xp, yp);
+    } else if (noteLen == HALF) {
+        stemInfo = halfNote(xp, yp, stemUp);
+    } else if (noteLen == QUARTER) {
+        stemInfo = quarterNote(xp, yp, stemUp);
+    } else if (noteLen == EIGHTH) {
+        stemInfo = eighthNote(xp, yp, stemUp, beamed);
+    }
+
+    if (dotted) dottedNote(xp, yp, isLinedNote(label));
+    return stemInfo;
+}
+
+function drawChord(labels, xp, noteLen, dotted, stemUp, beamed) {
+    var positions = [];
+    for (var j = 0; j < labels.length; j++) {
+        if (gNoteOffsets[labels[j]] === undefined) {
+            console.log("error! unknown note: " + labels[j]);
+            continue;
+        }
+        var yp = middleC_pixelOffset - gNoteOffsets[labels[j]];
+        positions.push({ label: labels[j], y: yp });
+        if (labels[j] == "C4") drawLedgerLine(xp, 0);
+    }
+    if (positions.length == 0) return null;
+
+    positions.sort(function(a, b) { return a.y - b.y; });
+    var topY = positions[0].y;
+    var bottomY = positions[positions.length - 1].y;
+    var filled = (noteLen != WHOLE && noteLen != HALF);
+
+    for (var j = 0; j < positions.length; j++) {
+        if (noteLen == WHOLE) {
+            wholeNote(xp, positions[j].y);
+        } else {
+            drawNoteHead(xp, positions[j].y, filled);
+        }
+    }
+
+    if (dotted) dottedNote(xp, topY, isLinedNote(positions[0].label));
+    if (noteLen == WHOLE) return null;
+
+    var h2 = kSpaceHeight / 2;
+    var stemX, stemStartY, stemEndY;
+    if (stemUp) {
+        stemX = xp + h2 + 2;
+        stemStartY = bottomY;
+        stemEndY = topY - kOctaveHeight;
+    } else {
+        stemX = xp - h2 - 2;
+        stemStartY = topY;
+        stemEndY = bottomY + kOctaveHeight;
+    }
+
+    if (beamed) return { x: stemX, noteY: stemUp ? topY : bottomY };
+
+    drawStem(stemX, stemStartY, stemEndY);
+    if (noteLen == EIGHTH) drawFlag(stemX, stemEndY, stemUp);
+    return { x: stemX, y: stemEndY, noteY: stemUp ? topY : bottomY };
+}
+
+// -- Beaming --
+
+function flushBeam(eighthRun, stemUp) {
+    if (eighthRun.length < 2) return;
+
+    var beamY;
+    if (stemUp) {
+        beamY = Math.min.apply(null, eighthRun.map(function(s) { return s.noteY; })) - kOctaveHeight;
+    } else {
+        beamY = Math.max.apply(null, eighthRun.map(function(s) { return s.noteY; })) + kOctaveHeight;
+    }
+
+    for (var i = 0; i < eighthRun.length; i++) {
+        drawStem(eighthRun[i].x, eighthRun[i].noteY, beamY);
+    }
+
+    var x1 = eighthRun[0].x;
+    var x2 = eighthRun[eighthRun.length - 1].x;
+    svg.append('rect')
+        .style("fill", noteColor)
+        .attr("x", Math.min(x1, x2))
+        .attr("y", stemUp ? beamY - 2 : beamY - 3)
+        .attr("width", Math.abs(x2 - x1) || 1)
+        .attr("height", 5)
+        .attr("rx", 1);
+}
+
+// -- System note rendering --
+
+function drawSystemNotes(systemIndex) {
+    var bpm = song.beats_per_measure;
+    var rh = song.right_hand;
+    var lh = song.left_hand || [];
+
+    var systemStartBeat = systemIndex * measuresPerLine * bpm;
+    var systemEndBeat = systemStartBeat + measuresPerLine * bpm;
+
+    var startX = gStartX;
+    var measureWidth = bpm * pixelsPerBeat;
+
+    function beatToX(beat) {
+        var globalMeasure = Math.floor(beat / bpm);
+        var localMeasure = globalMeasure - systemIndex * measuresPerLine;
+        var beatInMeasure = beat - (globalMeasure * bpm);
+        return startX + (localMeasure * (measureWidth + measureGap)) + (beatInMeasure * pixelsPerBeat) + (pixelsPerBeat / 2);
+    }
+
+    function renderHand(hand, stemUp) {
+        var currentBeat = 0;
+        var eighthRun = [];
+        var handName = stemUp ? 'right' : 'left';
+
+        for (var i = 0; i < hand.length; i++) {
+            var entry = hand[i];
+            var isRest = (entry.rest !== undefined);
+            var len = isRest ? entry.rest : entry.len;
+            var dotted = entry.dotted || false;
+            var beats = noteLenStrToBeats(len, dotted);
+
+            // Skip notes before this system
+            if (currentBeat + beats <= systemStartBeat) {
+                currentBeat += beats;
+                continue;
+            }
+
+            // Stop after this system
+            if (currentBeat >= systemEndBeat) {
+                flushBeam(eighthRun, stemUp);
+                break;
+            }
+
+            var xp = beatToX(currentBeat);
+
+            if (isRest) {
+                flushBeam(eighthRun, stemUp);
+                eighthRun = [];
+                if (stemUp) quarterRest(xp, kOctaveHeight);
+                // Track rest position
+                var restY = stemUp ? (gTrebleTopY + gTrebleBottomY) / 2 : (gBassTopY + gBassBottomY) / 2;
+                gRenderedNotes.push({ x: xp, y: restY, hand: handName, index: i });
+            } else {
+                var noteOrChord = entry.note;
+                var noteLen = entry.len;
+                var isEighth = (noteLen == EIGHTH && !dotted);
+
+                var nextIsEighth = false;
+                if (i + 1 < hand.length && hand[i+1].rest === undefined) {
+                    nextIsEighth = (hand[i+1].len == EIGHTH && !hand[i+1].dotted);
+                    // Don't beam into the next system
+                    if (currentBeat + beats >= systemEndBeat) nextIsEighth = false;
+                }
+
+                // Don't beam across measure boundaries
+                var beatAfterNote = currentBeat + beats;
+                if (Math.floor(currentBeat / bpm) != Math.floor(beatAfterNote / bpm)) {
+                    nextIsEighth = false;
+                }
+
+                var beamed = isEighth && (eighthRun.length > 0 || nextIsEighth);
+
+                var stemInfo;
+                if (Array.isArray(noteOrChord)) {
+                    stemInfo = drawChord(noteOrChord, xp, noteLen, dotted, stemUp, beamed);
+                } else {
+                    stemInfo = drawSingleNote(noteOrChord, xp, noteLen, dotted, stemUp, beamed);
+                }
+
+                // Track rendered note position for selection
+                var noteY;
+                if (Array.isArray(noteOrChord)) {
+                    noteY = middleC_pixelOffset - gNoteOffsets[noteOrChord[0]];
+                } else {
+                    noteY = middleC_pixelOffset - gNoteOffsets[noteOrChord];
+                }
+                gRenderedNotes.push({ x: xp, y: noteY, hand: handName, index: i });
+
+                if (isEighth && beamed && stemInfo) eighthRun.push(stemInfo);
+
+                if (!isEighth || !nextIsEighth) {
+                    flushBeam(eighthRun, stemUp);
+                    eighthRun = [];
+                }
+            }
+
+            currentBeat += beats;
+        }
+
+        flushBeam(eighthRun, stemUp);
+    }
+
+    renderHand(rh, true);
+    renderHand(lh, false);
+
+    // Measure lines for this system
+    var firstMeasure = systemIndex * measuresPerLine;
+    var measuresOnSystem = Math.min(measuresPerLine, gNumMeasures - firstMeasure);
+
+    for (var localM = 1; localM <= measuresOnSystem; localM++) {
+        var mx = startX + localM * (measureWidth + measureGap) - (measureGap / 2);
+        drawMeasureLine(mx);
+    }
+}
+
+// -- Selection highlight --
+
+function drawSelectionHighlight() {
+    if (!selectedNote) return;
+    for (var i = 0; i < gRenderedNotes.length; i++) {
+        var rn = gRenderedNotes[i];
+        if (rn.hand === selectedNote.hand && rn.index === selectedNote.index) {
+            svg.append('circle')
+                .attr('cx', rn.x)
+                .attr('cy', rn.y)
+                .attr('r', 14)
+                .style('fill', 'rgba(74, 144, 217, 0.15)')
+                .style('stroke', '#4a90d9')
+                .style('stroke-width', 2);
+            break;
+        }
+    }
+}
+
+// -- Redraw --
+
+function redraw() {
+    svg.selectAll("*").remove();
+    svg.attr('width', svgWidth);
+
+    gRenderedNotes = [];
+
+    var key = document.getElementById('keySelect').value;
+    var data = keyData[key] || { interval: 0, accidentals: 0 };
+    var interval = data.interval;
+
+    song.right_hand = transposeHand(originalRightHand, interval);
+    song.left_hand = transposeHand(originalLeftHand, interval);
+
+    // Compute note offsets once
+    calcNoteOffsets();
+
+    // Count total beats from both hands to determine measures
+    var rh = song.right_hand;
+    var lh = song.left_hand || [];
+    var rhBeats = 0;
+    for (var i = 0; i < rh.length; i++) {
+        var len = rh[i].rest || rh[i].len;
+        rhBeats += noteLenStrToBeats(len, rh[i].dotted || false);
+    }
+    var lhBeats = 0;
+    for (var i = 0; i < lh.length; i++) {
+        var len = lh[i].rest || lh[i].len;
+        lhBeats += noteLenStrToBeats(len, lh[i].dotted || false);
+    }
+    var totalBeats = Math.max(rhBeats, lhBeats);
+    gNumMeasures = Math.max(1, Math.ceil(totalBeats / song.beats_per_measure));
+
+    var numSystems = Math.ceil(gNumMeasures / measuresPerLine);
+
+    // Set SVG height based on number of systems
+    var svgHeight = Math.max(420, firstSystemBaseY + numSystems * systemSpacing - systemGap + 60);
+    svg.attr('height', svgHeight);
+
+    // Draw each system (line of staves)
+    for (var sys = 0; sys < numSystems; sys++) {
+        var baseY = firstSystemBaseY + sys * systemSpacing;
+        drawStaffLines(baseY, sys);
+        drawSystemNotes(sys);
+    }
+
+    // Draw selection highlight on top
+    drawSelectionHighlight();
+}
+
+// -- Event listeners --
+
+document.getElementById('keySelect').addEventListener('change', function() {
+    selectedNote = null;
+    redraw();
+});
+document.getElementById('restBtn').addEventListener('click', addRest);
+document.getElementById('undoBtn').addEventListener('click', undoLast);
+
+redraw();
+
+</script>
